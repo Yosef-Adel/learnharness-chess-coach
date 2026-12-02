@@ -25,7 +25,7 @@
 - Data layout gains `lichess/<username>/<YYYY-MM>.json` and `analysis-queue.json` (see NOTES.md).
 
 ### Manual checks in LearnHarness 0.7.0
-Chess view with a real library, a lesson with a single-move board question and a 3-ply line, a practice problem with engine replies, retry and conclude, and Try moves.
+Checklist run by hand before tagging a release: Chess view with a real library, a lesson with a single-move board question and a 3-ply line, a practice problem with engine replies, retry and conclude, and Try moves.
 
 ## 0.1.0
 
