@@ -1,0 +1,39 @@
+{
+  "name": "learnharness-chess-coach",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "A LearnHarness plugin that turns the app into a Stockfish-grounded chess tutor.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "tsx --test tests/*.test.ts",
+    "test:browser": "npm run build && python3 tests/browser/run.py",
+    "typecheck": "tsc --noEmit",
+    "sdk": "node scripts/copy-sdk.mjs",
+    "install:local": "npm run build && node scripts/install-plugin-local.mjs"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-agent-core": "^1.4.0",
+    "@earendil-works/pi-ai": "^1.4.0",
+    "@types/node": "^24.19.2",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typebox": "^1.4.3",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "chess.js": "^1.4.0",
+    "cm-chessboard": "^8.15.8"
+  },
+  "keywords": [
+    "learnharness",
+    "plugin",
+    "chess",
+    "stockfish",
+    "learning"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}

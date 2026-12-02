@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chess Coach browser fixture</title>
+<link rel="stylesheet" href="/dist/styles.css">
+<style>
+  :root { --foreground: #e8e8e6; --background: #161616; --border: #ffffff22; --muted-foreground: #9a9a96; --accent: #ffffff12; --muted: #ffffff14;
+    /* Like LearnHarness: the chrome font is monospace, the reading font is sans. */
+    --font-ui: ui-monospace, Menlo, monospace; --font-mono: ui-monospace, Menlo, monospace; --font-prose: -apple-system, "Segoe UI", sans-serif; }
+  body { background: var(--background); color: var(--foreground); font: 14px/1.5 var(--font-ui); margin: 0; padding: 20px; }
+  section { margin-bottom: 28px; border-top: 1px solid #333; padding-top: 12px; }
+  h1 { font-size: 13px; color: #888; text-transform: uppercase; letter-spacing: .05em; }
+  .host-btn { border: 1px solid #555; background: #2a2a2a; color: inherit; border-radius: 7px; padding: 4px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .host-btn[data-variant="default"] { background: #e8e8e6; color: #161616; }
+  .host-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+</style>
+</head>
+<body>
+<section><h1>```chess block</h1><div id="chess"></div></section>
+<section><h1>```chess block with a line</h1><div id="lineblock"></div></section>
+<section><h1>```pgn block</h1><div id="pgn"></div></section>
+<section><h1>Engine tool card</h1><div id="tool"></div></section>
+<section><h1>chess-move question editor</h1><div id="question"></div><pre id="question-state"></pre></section>
+<section><h1>chess-move line question (3 plies)</h1><div id="linequestion"></div><pre id="line-state"></pre></section>
+<section><h1>chess-move line answered</h1><div id="lineanswered"></div></section>
+<section><h1>chess-move answered</h1><div id="answered"></div></section>
+<section><h1>chess-position problem editor</h1><div id="problem"></div><pre id="problem-state"></pre></section>
+<section><h1>Chess view</h1><div id="view"></div></section>
+<section><h1>Settings</h1><div id="settings"></div></section>
+<script type="module" src="/tests/browser/fixture.js"></script>
+</body>
+</html>

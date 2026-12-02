@@ -1,0 +1,11 @@
+node_modules/
+dist/
+data/
+.sdk/
+.venv/
+*.tmp
+.DS_Store
+*.zip
+
+# Internal handoff notes, not part of the published plugin
+HANDOFF.md
