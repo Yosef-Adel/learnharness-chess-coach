@@ -16,6 +16,8 @@ try:
     with sync_playwright() as p:
         browser = p.chromium.launch(**({"executable_path": os.environ["CHROME_PATH"]} if os.environ.get("CHROME_PATH") else {}), args=["--no-sandbox"])
         page = browser.new_page(viewport={"width": 1200, "height": 900}, device_scale_factor=1)
+        # Clipboard access differs between local Chrome and CI's headless Chromium; block it everywhere so the fallback dialog path is always exercised.
+        page.add_init_script("Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('blocked')) } })")
         console = []
         page.on("console", lambda msg: console.append(f"{msg.type}: {msg.text}"))
         page.on("response", lambda r: console.append(f"error: 404 {r.url}") if r.status >= 400 and not r.url.endswith("favicon.ico") else None)
@@ -171,7 +173,7 @@ try:
         page.locator("#view .lhcc-toolbar").screenshot(path=str(out / "toolbar-progress.png"))
         page.evaluate("window.__notify({ pluginId: 'chess-coach', topic: 'analysis-progress', data: { running: false, gameIndex: 2, gameTotal: 3, positionDone: 0, positionTotal: 0, queued: 0, message: 'Analysed 3 games.' } })")
         page.wait_for_timeout(500)
-        # Copy goal: headless Chrome blocks the clipboard, so the fallback dialog must appear with the goal text.
+        # The clipboard is blocked above, so the fallback dialog must appear with the goal text.
         page.locator("#view button", has_text="Copy lesson goal").first.click()
         page.wait_for_timeout(500)
         dialog_text = page.evaluate("document.querySelector('#dialog textarea')?.value || ''")
@@ -184,6 +186,7 @@ try:
         check(page.evaluate("!document.querySelector('#surface .lhcc-viewer')"), "'Practise this position' does not open the game review")
         check(("Copied" in page.inner_text("#view")) or ("chess_position_problem" in position_text and "r1bqkbnr/pppp1ppp/2n5/4p2Q" in position_text and "Black to move" in position_text), f"per-position practice goal includes the FEN and side to move ({position_text[:80]})")
         page.locator("#view .lhcc-example").first.screenshot(path=str(out / "example-tile.png"))
+        page.evaluate("document.getElementById('dialog')?.remove()")
 
         # Settings: engine card uses the reading font; "Re-analyse all" asks before discarding cached reviews.
         settings_text = page.inner_text("#settings")
@@ -191,7 +194,7 @@ try:
         settings_font = page.evaluate("getComputedStyle(document.querySelector('#settings .lhcc-settings')).fontFamily")
         check("monospace" not in settings_font and "Menlo" not in settings_font, f"settings use the reading font ({settings_font})")
         page.locator("#settings button", has_text="Re-analyse all games").click()
-        page.wait_for_function("document.querySelector('#dialog')?.innerText.includes('discards the 1 cached review')", timeout=5000)
+        page.wait_for_function("[...document.querySelectorAll('#dialog')].at(-1)?.innerText.includes('discards the 1 cached review')", timeout=5000)
         check(not page.evaluate("!!window.__reanalysed"), "re-analyse asks for confirmation first")
         page.locator("#dialog button", has_text="Re-analyse everything").click()
         page.wait_for_function("document.querySelector('#settings')?.innerText.includes('Re-analysing 120 games')", timeout=5000)
