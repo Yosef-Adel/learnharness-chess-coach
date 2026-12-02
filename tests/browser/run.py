@@ -190,10 +190,12 @@ try:
         check("Stockfish found" in settings_text and "1 of 120 games analysed" in settings_text, f"settings show engine and library status ({settings_text[:60]!r})")
         settings_font = page.evaluate("getComputedStyle(document.querySelector('#settings .lhcc-settings')).fontFamily")
         check("monospace" not in settings_font and "Menlo" not in settings_font, f"settings use the reading font ({settings_font})")
-        page.locator("#settings button", has_text="Re-analyse all games").click(); page.wait_for_timeout(300)
-        check("discards the 1 cached review" in page.inner_text("#dialog") and not page.evaluate("!!window.__reanalysed"), "re-analyse asks for confirmation first")
-        page.locator("#dialog button", has_text="Re-analyse everything").click(); page.wait_for_timeout(400)
-        check(page.evaluate("!!window.__reanalysed") and "Re-analysing 120 games" in page.inner_text("#settings"), "confirming calls games.analyse-all")
+        page.locator("#settings button", has_text="Re-analyse all games").click()
+        page.wait_for_function("document.querySelector('#dialog')?.innerText.includes('discards the 1 cached review')", timeout=5000)
+        check(not page.evaluate("!!window.__reanalysed"), "re-analyse asks for confirmation first")
+        page.locator("#dialog button", has_text="Re-analyse everything").click()
+        page.wait_for_function("document.querySelector('#settings')?.innerText.includes('Re-analysing 120 games')", timeout=5000)
+        check(page.evaluate("!!window.__reanalysed"), "confirming calls games.analyse-all")
         page.locator("#settings").screenshot(path=str(out / "settings.png"))
 
         for name, selector in [("chess-block", "#chess"), ("pgn-block", "#pgn"), ("tool-card", "#tool"), ("question", "#question"), ("answered", "#answered"), ("problem", "#problem"), ("view", "#view")]:
