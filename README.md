@@ -14,14 +14,18 @@ LearnHarness is great at teaching: it probes what you know, plans a path, explai
 - **Learn from your own games.** Import your chess.com and Lichess games, analyse them locally, and see where you really lose points: by phase, by time control, by opening, and every time you threw away a winning position. One click turns a weakness, or a single position, into a lesson goal.
 
 <p align="center">
-  <img src="docs/images/view.png" alt="Weaknesses view with example positions from your own games" width="720">
+  <img src="docs/images/real-weaknesses.jpg" alt="Chess view: weaknesses by phase with the worst positions from 80 analysed chess.com games" width="820">
 </p>
 
-| Boards in lessons | Graded on the board | Engine card |
-|---|---|---|
-| <img src="docs/images/chess-block.png" alt="A chess diagram with arrows inside a lesson" width="300"> | <img src="docs/images/answered.png" alt="A graded move with the engine's best move" width="300"> | <img src="docs/images/tool-card.png" alt="Stockfish evaluation card with eval bar" width="300"> |
+| Graded on the board in a lesson | Stockfish behind every claim |
+|---|---|
+| <img src="docs/images/real-lesson-graded.jpg" alt="A lesson question answered by playing a move on the board, graded Best by Stockfish with the engine line" width="420"> | <img src="docs/images/real-engine-card.jpg" alt="The tutor's table of blunders checked with Stockfish, and a Stockfish evaluation card with eval bar and candidate lines" width="420"> |
 
-*(Screenshots use sample data.)*
+| Review any game move by move | All your imported games | Settings |
+|---|---|---|
+| <img src="docs/images/real-review.jpg" alt="Game review with eval bar: a blunder shown in red and Stockfish's move in green" width="280"> | <img src="docs/images/real-games.jpg" alt="Games list with result, opening, accuracy and blunder counts" width="280"> | <img src="docs/images/real-settings.jpg" alt="Chess Coach settings showing Stockfish found" width="280"> |
+
+*(Screenshots from real use of the plugin in LearnHarness.)*
 
 ---
 
