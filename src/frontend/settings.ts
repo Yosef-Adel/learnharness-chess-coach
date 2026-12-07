@@ -51,6 +51,12 @@ export function mountSettings(ctx: PluginFrontendContext, container: HTMLElement
       onChange: value => save({ lichessUsername: value }),
     },
     {
+      type: "text", key: "importSince", label: "Import games since", description: "First month to download games from, as YYYY-MM. Leave empty for full history. Before importing, Chess Coach shows how many months that means — months already downloaded are never fetched again.",
+      value: settings!.importSince,
+      validate: value => (value.trim() === "" || /^\d{4}-(0[1-9]|1[0-2])$/.test(value.trim()) ? undefined : "Leave empty or use YYYY-MM, e.g. 2025-01."),
+      onChange: value => save({ importSince: value }),
+    },
+    {
       type: "text", key: "stockfishPath", label: "Stockfish path", description: "Leave empty to auto-detect (Homebrew: /opt/homebrew/bin/stockfish).",
       value: settings!.stockfishPath,
       validate: value => (value.trim() === "" || value.trim().startsWith("/") || /^[A-Za-z]:\\/.test(value.trim()) ? undefined : "Use an absolute path."),

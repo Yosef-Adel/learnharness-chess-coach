@@ -62,15 +62,19 @@ export function activate(ctx: PluginBackendContext): () => void {
     return value as string[];
   };
 
-  handle("status", () => ({ engine: service.engineStatus(), settings: service.getSettings(), analysis: service.analysisStatus(), import: service.importStatus() }));
+  handle("status", () => ({
+    engine: service.engineStatus(), settings: service.getSettings(), analysis: service.analysisStatus(),
+    import: service.importStatus(), libraryRange: service.libraryRange(),
+  }));
   handle("settings.save", input => ({ settings: service.saveSettings(input.patch), engine: service.engineStatus() }));
   handle("engine.test", () => service.testEngine());
   handle("engine.reply", input => service.reply(fenOf(input), ctx.signal));
   handle("engine.eval", input => service.evaluate(fenOf(input), { multipv: 3 }, ctx.signal));
   handle("games.list", () => service.summaries());
+  handle("games.preview", () => service.previewImport());
   handle("games.import", input => {
-    const months = typeof input.months === "number" ? input.months : 3;
-    return service.importGames(months);
+    if ("months" in input) throw new Error("games.import takes no options; the import-since setting decides the range.");
+    return service.importGames();
   });
   handle("games.import-cancel", () => { service.cancelImport(); return true; });
   handle("games.analyse", input => service.startAnalysis(ids(input.ids)));

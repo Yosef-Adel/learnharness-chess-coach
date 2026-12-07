@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { LichessClient, monthRange, normaliseLichessGame, recentMonths } from "../src/backend/lichess.ts";
+import { LichessClient, monthRange, monthsSince, normaliseLichessGame } from "../src/backend/lichess.ts";
 import { ChessComClient, type Fetcher } from "../src/backend/chesscom.ts";
 import { ChessService } from "../src/backend/service.ts";
 import { JsonStore } from "../src/backend/store.ts";
@@ -48,9 +48,9 @@ test("requests identify the plugin, its version and repository, as chess.com ask
   assert.equal(headers[0]!.Accept, "application/x-ndjson");
 });
 
-test("month ranges and recent months are UTC calendar months", () => {
+test("month ranges and month walks are UTC calendar months", () => {
   assert.deepEqual(monthRange("2025-10"), { since: Date.UTC(2025, 9, 1), until: Date.UTC(2025, 10, 1) });
-  assert.deepEqual(recentMonths(3, new Date(Date.UTC(2026, 0, 15))), ["2025-11", "2025-12", "2026-01"]);
+  assert.deepEqual(monthsSince("2025-10", new Date(Date.UTC(2026, 0, 15))), ["2025-10", "2025-11", "2025-12", "2026-01"]);
   assert.throws(() => monthRange("2025/10"));
 });
 
@@ -74,13 +74,15 @@ test("service imports Lichess games next to chess.com ones and caches past month
   const fetcher = fakeFetcher(log);
   const service = new ChessService(new JsonStore(directory), () => {}, controller.signal, new ChessComClient(fetcher), new LichessClient(fetcher));
   try {
-    await assert.rejects(service.importGames(2), /chess.com or Lichess username/);
-    service.saveSettings({ lichessUsername: "Learner" });
-    const first = await service.importGames(2);
+    await assert.rejects(service.importGames(), /chess.com or Lichess username/);
+    // Two months: the previous and the current one, so the test stays valid at any run date.
+    const previousMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+    service.saveSettings({ lichessUsername: "Learner", importSince: previousMonth });
+    const first = await service.importGames();
     assert.equal(log.filter(url => url.includes("lichess.org")).length, 2, "one request per month, no chess.com requests without a chess.com username");
     assert.equal(first.total, 3, "the same three games come back for both months and are de-duplicated by id");
     assert.ok(fs.existsSync(path.join(directory, "lichess", "learner")), "Lichess months are stored under lichess/<user>/");
-    await service.importGames(2);
+    await service.importGames();
     assert.equal(log.filter(url => url.includes("lichess.org")).length, 3, "only the current month is refetched");
     const summaries = service.summaries();
     assert.equal(summaries[0]!.id, "lichess-abcd1234");
