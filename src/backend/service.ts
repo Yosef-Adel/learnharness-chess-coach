@@ -4,13 +4,13 @@
  */
 import { checkMove, analyse, reviewPgn, thresholdsKey, type Analysis, type GameReview, type MoveCheck } from "./analysis.ts";
 import { ChessComClient, monthKeyFromArchive } from "./chesscom.ts";
-import { LichessClient, recentMonths } from "./lichess.ts";
+import { LichessClient, monthsSince } from "./lichess.ts";
 import { detectEngine, EngineUnavailableError, isExecutableFile, StockfishEngine } from "./engine.ts";
 import { JsonStore } from "./store.ts";
 import { countPlies, gameAccuracy, type Thresholds } from "../shared/chess-core.ts";
 import {
   DEFAULT_SETTINGS, mergeSettings, type AnalysisProgress, type ChessSettings, type EngineStatus, type GameSummary,
-  type ImportProgress, type StoredGame, type WeaknessCategory, type WeaknessExample, type WeaknessReport,
+  type ImportPreview, type ImportProgress, type StoredGame, type WeaknessCategory, type WeaknessExample, type WeaknessReport,
 } from "../shared/contract.ts";
 
 interface MonthFile { format: 1; username: string; month: string; fetchedAt: number; complete: boolean; games: StoredGame[] }
@@ -183,11 +183,91 @@ export class ChessService {
     return this.importProgress;
   }
 
-  /** Import the last `months` months from every configured site. Past months are cached forever; the current month is always refreshed. */
-  async importGames(months: number): Promise<{ imported: number; total: number }> {
+  /** Oldest → newest months with games already on disk, or null when the library is empty. */
+  libraryRange(): { from: string; to: string } | null {
+    const keys: string[] = [];
+    for (const dir of this.libraryDirs()) {
+      for (const file of this.store.list(...dir)) {
+        const match = /^(\d{4}-\d{2})\.json$/.exec(file);
+        if (match) keys.push(match[1]!);
+      }
+    }
+    if (keys.length === 0) return null;
+    keys.sort();
+    return { from: keys[0]!, to: keys[keys.length - 1]! };
+  }
+
+  /**
+   * Every month the `importSince` setting covers, newest first, for both sites.
+   * Chess.com months come from its archive list; Lichess months are walked from the start date.
+   */
+  private async importJobs(signal: AbortSignal): Promise<{ site: string; dir: string[]; username: string; month: string; fetch: () => Promise<StoredGame[]> }[]> {
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    const since = this.settings.importSince;
+    const jobs: { site: string; dir: string[]; username: string; month: string; fetch: () => Promise<StoredGame[]> }[] = [];
+    const chesscom = this.settings.chesscomUsername.toLowerCase();
+    const lichess = this.settings.lichessUsername.toLowerCase();
+    if (chesscom) {
+      const archives = (await this.client.archives(chesscom, signal))
+        .map(monthKeyFromArchive)
+        .filter(month => !since || month >= since)
+        .reverse(); // newest → oldest: recent games land first, a cancel keeps everything up to it
+      for (const month of archives) {
+        jobs.push({ site: "chess.com", dir: ["games", chesscom], username: chesscom, month, fetch: () => this.client.month(chesscom, month, signal) });
+      }
+    }
+    if (lichess) {
+      for (const month of monthsSince(since).reverse()) {
+        if (month > currentMonth) continue;
+        jobs.push({ site: "Lichess", dir: ["lichess", lichess], username: lichess, month, fetch: () => this.lichess.month(lichess, month, signal) });
+      }
+    }
+    return jobs;
+  }
+
+  /** Which months a fetch job still needs: complete past months are skipped; the current month is always refreshed. */
+  private monthNeedsFetching(job: { dir: string[]; month: string }, currentMonth: string): boolean {
+    if (job.month === currentMonth) return true;
+    const cached = this.store.read<MonthFile>(...job.dir, `${job.month}.json`);
+    return !(cached?.complete);
+  }
+
+  /** Months already stored complete on disk, across all configured sites. */
+  private cachedMonthCount(): number {
+    let count = 0;
+    for (const dir of this.libraryDirs()) {
+      for (const file of this.store.list(...dir)) {
+        const match = /^(\d{4}-\d{2})\.json$/.exec(file);
+        if (match && this.store.read<MonthFile>(...dir, file)?.complete) count++;
+      }
+    }
+    return count;
+  }
+
+  /**
+   * Cheap pre-check before importing: which months would be downloaded (newest first) and how many are cached.
+   * For chess.com this costs one archive-list request; no game data is fetched.
+   */
+  async previewImport(): Promise<ImportPreview> {
     if (this.importController) throw new Error("An import is already running.");
     this.username();
-    const span = Math.max(1, Math.min(24, Math.round(months)));
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    const jobs = await this.importJobs(this.lifetime);
+    return {
+      fetch: jobs.filter(job => this.monthNeedsFetching(job, currentMonth)).map(job => ({ site: job.site, month: job.month })),
+      cachedMonths: this.cachedMonthCount(),
+      range: this.libraryRange(),
+    };
+  }
+
+  /**
+   * Import every month the `importSince` setting covers, newest month first.
+   * Past months are cached forever; the current month is always refreshed. Already-fetched months
+   * are written as they land, so cancelling keeps everything downloaded so far.
+   */
+  async importGames(): Promise<{ imported: number; total: number }> {
+    if (this.importController) throw new Error("An import is already running.");
+    this.username();
     const controller = new AbortController();
     const onLifetime = () => controller.abort(this.lifetime.reason);
     this.lifetime.addEventListener("abort", onLifetime, { once: true });
@@ -196,33 +276,18 @@ export class ChessService {
     try {
       const currentMonth = new Date().toISOString().slice(0, 7);
       let imported = 0;
-      const chesscom = this.settings.chesscomUsername.toLowerCase();
-      const lichess = this.settings.lichessUsername.toLowerCase();
-      // Each site contributes a list of (month, fetch) jobs; cached complete months are skipped before any request.
-      const jobs: { site: string; dir: string[]; username: string; month: string; fetch: () => Promise<StoredGame[]> }[] = [];
-      if (chesscom) {
-        report({ stage: "archives", done: 0, total: span });
-        const archives = (await this.client.archives(chesscom, controller.signal)).slice(-span);
-        for (const archive of archives) {
-          const month = monthKeyFromArchive(archive);
-          jobs.push({ site: "chess.com", dir: ["games", chesscom], username: chesscom, month, fetch: () => this.client.month(chesscom, month, controller.signal) });
-        }
-      }
-      if (lichess) {
-        for (const month of recentMonths(span)) {
-          jobs.push({ site: "Lichess", dir: ["lichess", lichess], username: lichess, month, fetch: () => this.lichess.month(lichess, month, controller.signal) });
-        }
-      }
+      // Each site contributes a list of (month, fetch) jobs, newest → oldest; cached complete months are skipped before any request.
+      report({ stage: "archives", done: 0, total: 0 });
+      const jobs = (await this.importJobs(controller.signal)).filter(job => this.monthNeedsFetching(job, currentMonth));
       for (let index = 0; index < jobs.length; index++) {
         const job = jobs[index]!;
         controller.signal.throwIfAborted();
         report({ stage: "month", month: `${job.site} ${job.month}`, done: index, total: jobs.length });
-        const cached = this.store.read<MonthFile>(...job.dir, `${job.month}.json`);
-        if (cached?.complete && job.month !== currentMonth) continue;
         const games = await job.fetch();
         controller.signal.throwIfAborted();
         this.store.write({ format: 1, username: job.username, month: job.month, fetchedAt: Date.now(), complete: job.month !== currentMonth, games } satisfies MonthFile, ...job.dir, `${job.month}.json`);
         imported += games.length;
+        report({ stage: "month", month: `${job.site} ${job.month}`, done: index, total: jobs.length, gamesInMonth: games.length, gamesSoFar: imported });
       }
       const total = this.allGames().length;
       report({ stage: "done", done: jobs.length, total: jobs.length, message: `${total} games in your library.` });

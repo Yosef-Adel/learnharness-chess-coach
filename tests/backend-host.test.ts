@@ -178,7 +178,12 @@ test("bridge rejects bad input", async () => {
   await assert.rejects(call("games.analyse-resume"), /Nothing queued/);
   await assert.rejects(call("games.analyse-all"), /No games to analyse/);
   assert.equal((await call("status")).analysis.queued, 0);
-  await assert.rejects(call("games.import", { months: 2 }), /username/i).catch(() => { /* a username may be set by an earlier test */ });
+  assert.equal((await call("status")).libraryRange, null, "an empty library has no month range");
+  await assert.rejects(call("games.import", { months: 2 }), /takes no options/i);
+  // A username may have been set by an earlier test; clear it so import/preview reject before any network call.
+  await call("settings.save", { patch: { chesscomUsername: "", lichessUsername: "" } });
+  await assert.rejects(call("games.import", {}), /username/i);
+  await assert.rejects(call("games.preview", {}), /username/i);
 });
 
 test("multi-move line questions: validate length and grade every move", { skip }, async () => {
