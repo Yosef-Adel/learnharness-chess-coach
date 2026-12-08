@@ -127,6 +127,12 @@ export function mountGamesView(ctx: PluginFrontendContext, container: HTMLElemen
       try {
         await ctx.call("settings.save", { patch: { chesscomUsername: input.value.trim(), lichessUsername: lichess.value.trim() } });
         await load();
+        const since = await askImportSince();
+        if (since === null) return;
+        if (since !== status?.settings.importSince) {
+          await ctx.call("settings.save", { patch: { importSince: since } });
+          await load();
+        }
         await runImport();
       } catch (cause) { error.textContent = cause instanceof Error ? cause.message : "Could not save."; }
     };
@@ -346,6 +352,35 @@ export function mountGamesView(ctx: PluginFrontendContext, container: HTMLElemen
 
   /* ---------------- actions */
 
+  /** First-connect prompt: from when should games be imported? The last 3 months is the recommended default. */
+  const askImportSince = (): Promise<string | null> => new Promise(resolve => {
+    const box = el(document, "div", { className: "lhcc-root lhcc-confirm" });
+    box.append(el(document, "h3", { className: "lhcc-title", text: "Import games from when?" }));
+    box.append(el(document, "p", { className: "lhcc-muted", text: "Already-imported months are never downloaded again, and you can change the start month any time in Settings." }));
+    const actions = el(document, "div", { className: "lhcc-actions" });
+    box.append(actions);
+    const dialog = ctx.ui.openDialog({ title: "Import games", content: box }, { signal });
+    disposer.add(dialog);
+    const finish = (value: string | null) => { dialog.dispose(); resolve(value); };
+    disposer.add(ctx.ui.mountButton(actions, { label: "Last 3 months (recommended)", variant: "default", size: "sm", onClick: () => finish(monthKeyMonthsAgo(3)) }, { signal }));
+    disposer.add(ctx.ui.mountButton(actions, { label: "Last 12 months", variant: "outline", size: "sm", onClick: () => finish(monthKeyMonthsAgo(12)) }, { signal }));
+    disposer.add(ctx.ui.mountButton(actions, { label: "Full history", variant: "outline", size: "sm", onClick: () => finish("") }, { signal }));
+    const row = el(document, "div", { className: "lhcc-row" });
+    const custom = el(document, "input", { className: "lhcc-input", attrs: { type: "text", placeholder: "YYYY-MM, e.g. 2023-01", "aria-label": "Import since month", autocomplete: "off", spellcheck: "false" } });
+    const hint = el(document, "span", { className: "lhcc-muted" });
+    row.append(custom);
+    disposer.add(ctx.ui.mountButton(row, {
+      label: "From this month", variant: "outline", size: "sm",
+      onClick: () => {
+        const value = custom.value.trim();
+        if (/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) finish(value);
+        else hint.textContent = "Use YYYY-MM, e.g. 2023-01.";
+      },
+    }, { signal }));
+    box.append(row, hint);
+    disposer.add(ctx.ui.mountButton(actions, { label: "Cancel", variant: "ghost", size: "sm", onClick: () => finish(null) }, { signal }));
+  });
+
   /** Preview (cheap), confirm how many months that means, then import newest → oldest. */
   const runImport = async () => {
     notice = "";
@@ -496,6 +531,12 @@ function importText(progress: ImportProgress | null): string {
     return `Importing ${progress.month ?? ""} (${progress.done + 1}/${progress.total})${counts}…`;
   }
   return "Importing…";
+}
+
+/** Month key `count` months before the current month, e.g. 3 → the "last 3 months" start. */
+function monthKeyMonthsAgo(count: number): string {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - count, 1)).toISOString().slice(0, 7);
 }
 
 /** "2024-03" → "Mar 2024" for the coverage line. */
