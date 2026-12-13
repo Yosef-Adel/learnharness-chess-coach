@@ -8,7 +8,10 @@ import { ChessComClient, type Fetcher } from "../src/backend/chesscom.ts";
 import { LichessClient, monthsSince } from "../src/backend/lichess.ts";
 import { ChessService } from "../src/backend/service.ts";
 import { JsonStore } from "../src/backend/store.ts";
-import { DEFAULT_SETTINGS, mergeSettings, type ImportProgress } from "../src/shared/contract.ts";
+import { DEFAULT_SETTINGS, mergeSettings, monthsAgoKey, previewSpan, type ImportProgress } from "../src/shared/contract.ts";
+
+// Synthetic games in the shape of the Lichess export; the fake below serves them for chosen months only.
+const NDJSON = fs.readFileSync(new URL("./fixtures/lichess-games.ndjson", import.meta.url), "utf8");
 
 const PGN_LOSS = `[Event "Live Chess"]\n[White "Rival"]\n[Black "Learner"]\n[Result "1-0"]\n\n1. e4 e5 2. Qh5 Nf6 4. Qxf7# 1-0`;
 
@@ -49,6 +52,17 @@ function fakeFetcher(log: string[], gate?: { wait: () => Promise<void> }): Fetch
 
 const currentMonthKey = () => new Date().toISOString().slice(0, 7);
 const nextMonthKey = () => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1)).toISOString().slice(0, 7);
+const monthKeyBack = (back: number) => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - back, 1)).toISOString().slice(0, 7);
+
+/** A Lichess account created in month `created` that has games only in the `withGames` months. */
+function fakeLichess(log: string[], created: string, withGames: string[] = []): Fetcher {
+  return async url => {
+    log.push(url);
+    if (url.includes("/api/user/")) return { ok: true, status: 200, text: async () => JSON.stringify({ id: "learner", createdAt: Date.parse(`${created}-15T00:00:00Z`) }) };
+    const month = new Date(Number(new URL(url).searchParams.get("since"))).toISOString().slice(0, 7);
+    return { ok: true, status: 200, text: async () => (withGames.includes(month) ? NDJSON : "") };
+  };
+}
 
 test("importSince setting: empty means full history; YYYY-MM must be a real month, not in the future", () => {
   assert.equal(DEFAULT_SETTINGS.importSince, "");
@@ -82,7 +96,7 @@ test("preview lists months to fetch without downloading games, newest first; imp
   }, controller.signal, new ChessComClient(fakeFetcher(log)), new LichessClient(fakeFetcher(log)));
   try {
     await assert.rejects(service.previewImport(), /username/i, "preview needs an account too");
-    service.saveSettings({ chesscomUsername: "Learner" });
+    service.saveSettings({ chesscomUsername: "Learner", importSince: "" });
 
     const before = await service.previewImport();
     assert.deepEqual(before.fetch.map(job => `${job.site} ${job.month}`), ["chess.com 2020-02", "chess.com 2020-01"], "newest first, nothing fetched yet");
@@ -143,7 +157,7 @@ test("preview refuses while an import is running; cancelling keeps the months th
   const gate = gatedGate();
   const service = new ChessService(new JsonStore(directory), () => {}, controller.signal, new ChessComClient(fakeFetcher(log, gate)));
   try {
-    service.saveSettings({ chesscomUsername: "Learner" });
+    service.saveSettings({ chesscomUsername: "Learner", importSince: "" });
     const importing = service.importGames();
     assert.equal(log.length, 1, "the archives call was made and is now gated on its response");
     await assert.rejects(service.previewImport(), /already running/i);
@@ -154,6 +168,89 @@ test("preview refuses while an import is running; cancelling keeps the months th
     // A cancelled import still wrote nothing for the gated month; a fresh import refetches it.
     const preview = await service.previewImport();
     assert.equal(preview.fetch.length, 2);
+  } finally {
+    controller.abort();
+    service.dispose();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the last N months count the current month, and a month both sites need counts once", () => {
+  assert.equal(monthsAgoKey(3, new Date(Date.UTC(2026, 11, 13))), "2026-10", "October, November, December");
+  assert.equal(monthsAgoKey(12, new Date(Date.UTC(2026, 0, 15))), "2025-02", "crosses the year boundary");
+  assert.equal(monthsAgoKey(1, new Date(Date.UTC(2026, 0, 15))), "2026-01");
+  const fetch = [{ site: "chess.com", month: "2026-12" }, { site: "Lichess", month: "2026-12" }, { site: "Lichess", month: "2026-10" }, { site: "chess.com", month: "2026-11" }];
+  assert.deepEqual(previewSpan({ fetch, cachedMonths: 0, range: null }), { months: 3, from: "2026-10", to: "2026-12" });
+  assert.equal(previewSpan({ fetch: [], cachedMonths: 4, range: null }), null);
+});
+
+test("full history is an explicit choice: new installs and settings from before the start month begin with the last 3 months", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "chess-coach-upgrade-"));
+  const controller = new AbortController();
+  try {
+    const store = new JsonStore(directory);
+    const fresh = new ChessService(store, () => {}, controller.signal);
+    assert.equal(fresh.getSettings().importSince, monthsAgoKey(3));
+    assert.equal(store.exists("settings.json"), false, "nothing is written before the first save");
+    fresh.dispose();
+
+    store.write({ format: 1, chesscomUsername: "Learner", reviewMovetimeMs: 250 }, "settings.json");
+    const upgraded = new ChessService(store, () => {}, controller.signal);
+    assert.equal(upgraded.getSettings().importSince, monthsAgoKey(3), "not full history");
+    assert.equal(upgraded.getSettings().reviewMovetimeMs, 250, "other settings survive");
+    assert.equal(store.read<{ importSince: string }>("settings.json")!.importSince, monthsAgoKey(3), "written back, so the range does not slide month by month");
+    upgraded.dispose();
+
+    store.write({ ...DEFAULT_SETTINGS, chesscomUsername: "Learner" }, "settings.json");
+    const chosen = new ChessService(store, () => {}, controller.signal);
+    assert.equal(chosen.getSettings().importSince, "", "an explicit full-history choice is left alone");
+    chosen.dispose();
+  } finally {
+    controller.abort();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("Lichess full history starts at the account's creation month; empty months do not stretch the library range", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "chess-coach-lichess-range-"));
+  const controller = new AbortController();
+  const log: string[] = [];
+  const [current, previous, oldest] = [monthKeyBack(0), monthKeyBack(1), monthKeyBack(2)];
+  const service = new ChessService(new JsonStore(directory), () => {}, controller.signal, new ChessComClient(fakeFetcher([])), new LichessClient(fakeLichess(log, oldest, [previous])));
+  try {
+    service.saveSettings({ lichessUsername: "Learner", importSince: "" });
+    const before = await service.previewImport();
+    assert.deepEqual(before.fetch.map(job => job.month), [current, previous, oldest], "three months, not every month since 2010");
+    assert.equal(before.cachedMonths, 0);
+
+    await service.importGames();
+    assert.equal(log.filter(url => url.includes("/api/user/")).length, 1, "the account is looked up once, not per preview or import");
+    assert.equal(log.filter(url => url.includes("/api/games/user/")).length, 3);
+    assert.deepEqual(service.libraryRange(), { from: previous, to: previous }, "the empty first and current months are not reported as covered");
+
+    const after = await service.previewImport();
+    assert.deepEqual(after.fetch.map(job => job.month), [current], "only the current month is refreshed");
+    assert.equal(after.cachedMonths, 2);
+    service.saveSettings({ importSince: previous });
+    assert.equal((await service.previewImport()).cachedMonths, 1, "a cached month before the start month is not counted as skipped");
+  } finally {
+    controller.abort();
+    service.dispose();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("with both sites, months interleave newest first", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "chess-coach-both-"));
+  const controller = new AbortController();
+  const service = new ChessService(new JsonStore(directory), () => {}, controller.signal, new ChessComClient(fakeFetcher([])), new LichessClient(fakeLichess([], "2020-01")));
+  try {
+    service.saveSettings({ chesscomUsername: "Learner", lichessUsername: "Learner", importSince: "" });
+    const preview = await service.previewImport();
+    const jobs = preview.fetch.map(job => `${job.site} ${job.month}`);
+    assert.equal(jobs[0], `Lichess ${currentMonthKey()}`);
+    assert.deepEqual(jobs.slice(-4), ["chess.com 2020-02", "Lichess 2020-02", "chess.com 2020-01", "Lichess 2020-01"]);
+    assert.equal(previewSpan(preview)!.months, jobs.length - 2, "the two months both sites have are counted once");
   } finally {
     controller.abort();
     service.dispose();

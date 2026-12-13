@@ -67,7 +67,7 @@ test("imports, caches past months, analyses in the background and reports weakne
   const service = new ChessService(new JsonStore(directory), (topic, data) => events.push({ topic, data }), controller.signal, new ChessComClient(fakeFetcher(log)));
   try {
     await assert.rejects(service.importGames(), /username/);
-    service.saveSettings({ chesscomUsername: "Learner", reviewMovetimeMs: 60 });
+    service.saveSettings({ chesscomUsername: "Learner", reviewMovetimeMs: 60, importSince: "" });
     const first = await service.importGames();
     assert.equal(first.total, 2);
     assert.equal(log.length, 3);

@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Import by start month** (#1, thanks @Martin-Tazon): an "Import games since" setting (`YYYY-MM`, or empty for full history) replaces the fixed "last 3 months". A preview shows how many months would be downloaded before anything is fetched, months download newest first, and cancelling keeps every month that finished. The Chess view shows which months the library covers.
+
+### Changed
+- **Refresh games** is now **Import games**. `games.import` takes no options; the setting decides the range.
+- Full history is only ever an explicit choice: new installs, and installs upgrading from the fixed "last 3 months", start with "Import games since" set to the last 3 months.
+
+### Fixed
+- Lichess full history starts at the account's creation month instead of requesting every month since 2010.
+- The "covers … – …" line ignores months that were downloaded but have no games.
+- "Last 3 months" and "Last 12 months" include the current month, so they no longer download one month too many.
+- With both chess.com and Lichess connected, the download prompt counts a calendar month once and shows the right span; months download newest first across both sites.
+- A start month in the future is rejected in the field itself, and a failed save is shown on the settings row instead of being dropped.
+- Closing the "Import games from when?" dialog counts as Cancel.
+
 ## 0.2.0 — first public release
 
 ### Fixed

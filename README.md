@@ -83,7 +83,7 @@ Start a Teaching session about anything chess: *"Teach me the Lucena position"*,
 Start a Practice session: *"Give me tactics from my own games"* or *"Endgame technique: convert a rook-up position"*. Problems appear as boards; play your line and Stockfish answers each move. After you submit, you see how each of your moves held up. The best line stays hidden until the problem is concluded, so you can try again.
 
 ### Your games
-**Chess** (sidebar) → **Refresh games** → **Analyse**. Pick 20, 50 or all unanalysed games; you get a time estimate (about 20–40 s per game at the default speed), analysis runs locally, can be stopped at any time, and a stopped or interrupted queue can be **resumed** after a restart. Then:
+**Chess** (sidebar) → **Import games** → **Analyse**. Pick 20, 50 or all unanalysed games; you get a time estimate (about 20–40 s per game at the default speed), analysis runs locally, can be stopped at any time, and a stopped or interrupted queue can be **resumed** after a restart. Then:
 
 - **Weaknesses**: errors per game by phase, *throwing away winning positions* (blunders when you were ≥ 70% to win), time controls and openings, with the worst positions from your games (red = what you played, green = what Stockfish wanted). Click a position to open the game review.
 - **Copy lesson goal / Copy practice goal**: a ready-made goal with your real positions. Paste it into a new session. **Practise this position** on any example does the same for that one position.
