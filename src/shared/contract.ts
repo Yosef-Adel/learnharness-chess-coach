@@ -21,6 +21,8 @@ export interface ChessSettings {
   inaccuracy: number;
   mistake: number;
   blunder: number;
+  /** First month ("YYYY-MM") to import games from; "" = full history. */
+  importSince: string;
 }
 
 export const DEFAULT_SETTINGS: ChessSettings = {
@@ -34,6 +36,7 @@ export const DEFAULT_SETTINGS: ChessSettings = {
   inaccuracy: 10,
   mistake: 20,
   blunder: 30,
+  importSince: "",
 };
 
 export const SETTING_LIMITS = {
@@ -64,6 +67,13 @@ export function mergeSettings(current: ChessSettings, patch: unknown): { ok: tru
         const limits = SETTING_LIMITS[key];
         if (typeof value !== "number" || !Number.isFinite(value) || value < limits.min || value > limits.max) problems.push(`${key} must be between ${limits.min} and ${limits.max}.`);
         else next[key] = Math.round(value);
+        break;
+      }
+      case "importSince": {
+        const trimmed = typeof value === "string" ? value.trim() : "";
+        if (typeof value !== "string" || (trimmed !== "" && !/^\d{4}-(0[1-9]|1[0-2])$/.test(trimmed))) problems.push("importSince must be empty (full history) or a YYYY-MM month.");
+        else if (trimmed > new Date().toISOString().slice(0, 7)) problems.push("importSince cannot be a future month.");
+        else next.importSince = trimmed;
         break;
       }
       case "format":
@@ -167,7 +177,26 @@ export interface ReviewPly {
   phase: Phase;
 }
 
-export interface ImportProgress { stage: "archives" | "month" | "done" | "error"; month?: string; done: number; total: number; message?: string }
+export interface ImportProgress {
+  stage: "archives" | "month" | "done" | "error";
+  month?: string;
+  done: number;
+  total: number;
+  message?: string;
+  /** Games the month just finished downloading contained. */
+  gamesInMonth?: number;
+  /** Games imported so far in this run, including the month just finished. */
+  gamesSoFar?: number;
+}
+
+/** A cheap pre-check before importing: which months would be downloaded, newest first. No game data is fetched. */
+export interface ImportPreview {
+  fetch: { site: string; month: string }[];
+  /** Complete months already cached in the library. */
+  cachedMonths: number;
+  /** Months already on disk, from the oldest to the newest with games. */
+  range: { from: string; to: string } | null;
+}
 export interface AnalysisProgress {
   running: boolean;
   gameId?: string;

@@ -2,13 +2,20 @@
 import type { PluginFrontendContext, PluginNotification } from "learnharness-plugin-api";
 import { numberLine } from "../shared/chess-core.ts";
 import type {
-  AnalysisProgress, ChessSettings, EngineStatus, GameSummary, ImportProgress, ReviewPly, StoredGame, WeaknessCategory, WeaknessExample, WeaknessReport,
+  AnalysisProgress, ChessSettings, EngineStatus, GameSummary, ImportPreview, ImportProgress, ReviewPly, StoredGame, WeaknessCategory, WeaknessExample, WeaknessReport,
 } from "../shared/contract.ts";
 import { mountBoard, uciArrow } from "./board.ts";
 import { CLASSIFICATION_COLOUR, Disposer, el, formatDate } from "./dom.ts";
 import { mountViewer } from "./viewer.ts";
 
-interface Status { engine: EngineStatus; settings: ChessSettings; analysis: AnalysisProgress; import: ImportProgress | null }
+interface Status {
+  engine: EngineStatus;
+  settings: ChessSettings;
+  analysis: AnalysisProgress;
+  import: ImportProgress | null;
+  /** Oldest → newest months with games on disk, from the backend status payload. */
+  libraryRange: { from: string; to: string } | null;
+}
 
 export function mountGamesView(ctx: PluginFrontendContext, container: HTMLElement, signal: AbortSignal): () => void {
   const document = container.ownerDocument;
@@ -120,11 +127,17 @@ export function mountGamesView(ctx: PluginFrontendContext, container: HTMLElemen
       try {
         await ctx.call("settings.save", { patch: { chesscomUsername: input.value.trim(), lichessUsername: lichess.value.trim() } });
         await load();
-        await runImport(3);
+        const since = await askImportSince();
+        if (since === null) return;
+        if (since !== status?.settings.importSince) {
+          await ctx.call("settings.save", { patch: { importSince: since } });
+          await load();
+        }
+        await runImport();
       } catch (cause) { error.textContent = cause instanceof Error ? cause.message : "Could not save."; }
     };
     for (const field of [input, lichess]) field.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); void save(); } });
-    button(host, "Import last 3 months", save, { variant: "default" });
+    button(host, "Import games", save, { variant: "default" });
     return card;
   };
 
@@ -133,7 +146,8 @@ export function mountGamesView(ctx: PluginFrontendContext, container: HTMLElemen
     const who = el(document, "div", { className: "lhcc-who" });
     who.append(el(document, "span", { className: "lhcc-strong", text: accountLabel(status!.settings) }));
     const analysed = games.filter(game => game.analysed).length;
-    who.append(el(document, "span", { className: "lhcc-muted", text: ` · ${games.length} games · ${analysed} analysed` }));
+    const covers = status!.libraryRange ? ` · covers ${formatMonth(status!.libraryRange.from)} – ${formatMonth(status!.libraryRange.to)}` : "";
+    who.append(el(document, "span", { className: "lhcc-muted", text: ` · ${games.length} games · ${analysed} analysed${covers}` }));
     node.append(who);
 
     const filter = el(document, "select", { className: "lhcc-select", attrs: { "aria-label": "Time control" } });
@@ -152,7 +166,7 @@ export function mountGamesView(ctx: PluginFrontendContext, container: HTMLElemen
       actions.append(el(document, "span", { className: "lhcc-muted", text: importText(status!.import) }));
       button(actions, "Cancel import", () => ctx.call("games.import-cancel"), { variant: "ghost" });
     } else {
-      button(actions, "Refresh games", () => runImport(3), { variant: "outline" });
+      button(actions, "Import games", () => runImport(), { variant: "outline" });
     }
     if (progress.running) {
       const bar = el(document, "div", { className: "lhcc-progress" });
@@ -338,17 +352,77 @@ export function mountGamesView(ctx: PluginFrontendContext, container: HTMLElemen
 
   /* ---------------- actions */
 
-  const runImport = async (months: number) => {
-    busyImport = true; notice = ""; render();
-    try {
-      const result = await ctx.call<{ imported: number; total: number }>("games.import", { months });
-      notice = `Imported ${result.imported} games. ${result.total} in your library.`;
-    } catch (error) {
-      notice = error instanceof Error ? error.message : "Import failed.";
-    } finally {
-      busyImport = false;
-      await load();
+  /** First-connect prompt: from when should games be imported? The last 3 months is the recommended default. */
+  const askImportSince = (): Promise<string | null> => new Promise(resolve => {
+    const box = el(document, "div", { className: "lhcc-root lhcc-confirm" });
+    box.append(el(document, "h3", { className: "lhcc-title", text: "Import games from when?" }));
+    box.append(el(document, "p", { className: "lhcc-muted", text: "Already-imported months are never downloaded again, and you can change the start month any time in Settings." }));
+    const actions = el(document, "div", { className: "lhcc-actions" });
+    box.append(actions);
+    const dialog = ctx.ui.openDialog({ title: "Import games", content: box }, { signal });
+    disposer.add(dialog);
+    const finish = (value: string | null) => { dialog.dispose(); resolve(value); };
+    disposer.add(ctx.ui.mountButton(actions, { label: "Last 3 months (recommended)", variant: "default", size: "sm", onClick: () => finish(monthKeyMonthsAgo(3)) }, { signal }));
+    disposer.add(ctx.ui.mountButton(actions, { label: "Last 12 months", variant: "outline", size: "sm", onClick: () => finish(monthKeyMonthsAgo(12)) }, { signal }));
+    disposer.add(ctx.ui.mountButton(actions, { label: "Full history", variant: "outline", size: "sm", onClick: () => finish("") }, { signal }));
+    const row = el(document, "div", { className: "lhcc-row" });
+    const custom = el(document, "input", { className: "lhcc-input", attrs: { type: "text", placeholder: "YYYY-MM, e.g. 2023-01", "aria-label": "Import since month", autocomplete: "off", spellcheck: "false" } });
+    const hint = el(document, "span", { className: "lhcc-muted" });
+    row.append(custom);
+    disposer.add(ctx.ui.mountButton(row, {
+      label: "From this month", variant: "outline", size: "sm",
+      onClick: () => {
+        const value = custom.value.trim();
+        if (/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) finish(value);
+        else hint.textContent = "Use YYYY-MM, e.g. 2023-01.";
+      },
+    }, { signal }));
+    box.append(row, hint);
+    disposer.add(ctx.ui.mountButton(actions, { label: "Cancel", variant: "ghost", size: "sm", onClick: () => finish(null) }, { signal }));
+  });
+
+  /** Preview (cheap), confirm how many months that means, then import newest → oldest. */
+  const runImport = async () => {
+    notice = "";
+    let preview: ImportPreview;
+    try { preview = await ctx.call<ImportPreview>("games.preview"); }
+    catch (error) {
+      notice = error instanceof Error ? error.message : "Could not check what to import.";
+      render();
+      return;
     }
+    if (disposer.disposed) return;
+    if (preview.fetch.length === 0) {
+      notice = "Library is up to date — every month in range is already downloaded.";
+      render();
+      return;
+    }
+    const months = preview.fetch.length;
+    const first = preview.fetch[months - 1]!.month;
+    const last = preview.fetch[0]!.month;
+    const span = months > 1 ? ` (${first} – ${last})` : ` (${last})`;
+    const box = el(document, "div", { className: "lhcc-root lhcc-confirm" });
+    box.append(el(document, "h3", { className: "lhcc-title", text: `Download ${months} month${months === 1 ? "" : "s"}${span}?` }));
+    box.append(el(document, "p", { text: `Months are downloaded newest first${preview.cachedMonths ? `, and the ${preview.cachedMonths} month${preview.cachedMonths === 1 ? "" : "s"} already in your library are skipped` : ""}. You can cancel any time; months that finished downloading are kept, so a retry continues where this one stopped.` }));
+    const actions = el(document, "div", { className: "lhcc-actions" });
+    box.append(actions);
+    const dialog = ctx.ui.openDialog({ title: "Import games", content: box }, { signal });
+    disposer.add(dialog);
+    const proceed = async () => {
+      dialog.dispose();
+      busyImport = true; render();
+      try {
+        const result = await ctx.call<{ imported: number; total: number }>("games.import", {});
+        notice = `Imported ${result.imported} games. ${result.total} in your library.`;
+      } catch (error) {
+        notice = error instanceof Error ? error.message : "Import failed.";
+      } finally {
+        busyImport = false;
+        await load();
+      }
+    };
+    disposer.add(ctx.ui.mountButton(actions, { label: "Download", variant: "default", size: "sm", onClick: () => void proceed() }, { signal }));
+    disposer.add(ctx.ui.mountButton(actions, { label: "Cancel", variant: "ghost", size: "sm", onClick: () => dialog.dispose() }, { signal }));
   };
 
   const startAnalysis = async (ids: string[]) => {
@@ -451,9 +525,24 @@ function formatDuration(ms: number): string {
 
 function importText(progress: ImportProgress | null): string {
   if (!progress) return "Importing…";
-  if (progress.stage === "archives") return "Contacting chess.com…";
-  if (progress.stage === "month") return `Importing ${progress.month ?? ""} (${progress.done + 1}/${progress.total})…`;
+  if (progress.stage === "archives") return "Listing months…";
+  if (progress.stage === "month") {
+    const counts = progress.gamesSoFar !== undefined ? ` · ${progress.gamesInMonth} games (${progress.gamesSoFar} so far)` : "";
+    return `Importing ${progress.month ?? ""} (${progress.done + 1}/${progress.total})${counts}…`;
+  }
   return "Importing…";
+}
+
+/** Month key `count` months before the current month, e.g. 3 → the "last 3 months" start. */
+function monthKeyMonthsAgo(count: number): string {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - count, 1)).toISOString().slice(0, 7);
+}
+
+/** "2024-03" → "Mar 2024" for the coverage line. */
+function formatMonth(monthKey: string): string {
+  const date = new Date(`${monthKey}-01T00:00:00Z`);
+  return date.toLocaleDateString("en", { month: "short", year: "numeric", timeZone: "UTC" });
 }
 
 function exampleList(category: WeaknessCategory): string {

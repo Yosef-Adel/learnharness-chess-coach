@@ -66,12 +66,12 @@ test("imports, caches past months, analyses in the background and reports weakne
   const log: string[] = [];
   const service = new ChessService(new JsonStore(directory), (topic, data) => events.push({ topic, data }), controller.signal, new ChessComClient(fakeFetcher(log)));
   try {
-    await assert.rejects(service.importGames(3), /username/);
+    await assert.rejects(service.importGames(), /username/);
     service.saveSettings({ chesscomUsername: "Learner", reviewMovetimeMs: 60 });
-    const first = await service.importGames(3);
+    const first = await service.importGames();
     assert.equal(first.total, 2);
     assert.equal(log.length, 3);
-    await service.importGames(3);
+    await service.importGames();
     assert.equal(log.length, 4, "second import only refetches the archive list; past months are cached");
 
     const summaries = service.summaries();

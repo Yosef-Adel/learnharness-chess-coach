@@ -11,7 +11,7 @@ LearnHarness is great at teaching: it probes what you know, plans a path, explai
 - **Stockfish is the authority.** The tutor must call the engine before it claims who's better or what the best move is. It explains *why*, the engine decides *what*.
 - **You answer on the board.** Teaching questions and practice problems use a real interactive board. You drag your move; Stockfish grades it.
 - **Practice against best defence.** In practice problems the opponent's replies are played by Stockfish, so your line has to actually work.
-- **Learn from your own games.** Import your chess.com and Lichess games, analyse them locally, and see where you really lose points: by phase, by time control, by opening, and every time you threw away a winning position. One click turns a weakness, or a single position, into a lesson goal.
+- **Learn from your own games.** Import your chess.com and Lichess games — from the last few months or your whole history (a start-month setting, with a confirm dialog that shows exactly how many months would be downloaded) — analyse them locally, and see where you really lose points: by phase, by time control, by opening, and every time you threw away a winning position. One click turns a weakness, or a single position, into a lesson goal.
 
 <p align="center">
   <img src="docs/images/real-weaknesses.jpg" alt="Chess view: weaknesses by phase with the worst positions from 80 analysed chess.com games" width="820">

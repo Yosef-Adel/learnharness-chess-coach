@@ -57,12 +57,23 @@ export function monthRange(monthKey: string): { since: number; until: number } {
   return { since: Date.UTC(year, month, 1), until: Date.UTC(year, month + 1, 1) };
 }
 
-/** The last `count` month keys ending with the current month, oldest first. */
-export function recentMonths(count: number, now = new Date()): string[] {
+/** Lichess went public in June 2010; without a start date, full history is walked from there. */
+export const LICHESS_EARLIEST = "2010-01";
+
+/**
+ * Month keys from `since` ("" = LICHESS_EARLIEST) up to and including the current month, oldest first.
+ * `since` beyond the current month yields just the current month.
+ */
+export function monthsSince(since: string, now = new Date()): string[] {
+  const start = /^\d{4}-\d{2}$/.test(since) && since < LICHESS_EARLIEST ? LICHESS_EARLIEST : since || LICHESS_EARLIEST;
+  const match = /^(\d{4})-(\d{2})$/.exec(start);
+  if (!match) throw new Error(`Unexpected month key ${start}`);
+  const year = Number(match[1]);
+  const month = Number(match[2]);
   const keys: string[] = [];
-  for (let back = count - 1; back >= 0; back--) {
-    const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1));
-    keys.push(date.toISOString().slice(0, 7));
+  for (let cursor = new Date(Date.UTC(year, month - 1, 1)); cursor <= now; cursor = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 1))) {
+    keys.push(cursor.toISOString().slice(0, 7));
+    if (keys.length > 2400) break; // defensive: never loop forever on a malformed range
   }
   return keys;
 }
