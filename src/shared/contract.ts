@@ -48,6 +48,20 @@ export const SETTING_LIMITS = {
   blunder: { min: 1, max: 99 },
 } as const;
 
+/** Start month for "the last `count` months", counting the current one: 3 in December is October. */
+export function monthsAgoKey(count: number, now = new Date()): string {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (count - 1), 1)).toISOString().slice(0, 7);
+}
+
+/** Why an import start month is not acceptable, or undefined when it is. Empty means full history. */
+export function importSinceProblem(value: string, now = new Date()): string | undefined {
+  const month = value.trim();
+  if (month === "") return undefined;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return "Leave the start month empty (full history) or use YYYY-MM, e.g. 2025-01.";
+  if (month > now.toISOString().slice(0, 7)) return "The start month cannot be in the future.";
+  return undefined;
+}
+
 /** Validate a partial settings update. Returns readable problems, or the merged settings. */
 export function mergeSettings(current: ChessSettings, patch: unknown): { ok: true; value: ChessSettings } | { ok: false; problems: string[] } {
   if (patch === null || typeof patch !== "object" || Array.isArray(patch)) return { ok: false, problems: ["Settings must be an object."] };
@@ -70,10 +84,9 @@ export function mergeSettings(current: ChessSettings, patch: unknown): { ok: tru
         break;
       }
       case "importSince": {
-        const trimmed = typeof value === "string" ? value.trim() : "";
-        if (typeof value !== "string" || (trimmed !== "" && !/^\d{4}-(0[1-9]|1[0-2])$/.test(trimmed))) problems.push("importSince must be empty (full history) or a YYYY-MM month.");
-        else if (trimmed > new Date().toISOString().slice(0, 7)) problems.push("importSince cannot be a future month.");
-        else next.importSince = trimmed;
+        const problem = typeof value === "string" ? importSinceProblem(value) : "The import start month must be text.";
+        if (problem) problems.push(problem);
+        else next.importSince = (value as string).trim();
         break;
       }
       case "format":
@@ -192,10 +205,16 @@ export interface ImportProgress {
 /** A cheap pre-check before importing: which months would be downloaded, newest first. No game data is fetched. */
 export interface ImportPreview {
   fetch: { site: string; month: string }[];
-  /** Complete months already cached in the library. */
+  /** Months inside the import range that are already downloaded and will be skipped. */
   cachedMonths: number;
   /** Months already on disk, from the oldest to the newest with games. */
   range: { from: string; to: string } | null;
+}
+
+/** Calendar months a preview would download and their span. A month both sites need counts once. */
+export function previewSpan(preview: ImportPreview): { months: number; from: string; to: string } | null {
+  const months = [...new Set(preview.fetch.map(job => job.month))].sort();
+  return months.length ? { months: months.length, from: months[0]!, to: months[months.length - 1]! } : null;
 }
 export interface AnalysisProgress {
   running: boolean;

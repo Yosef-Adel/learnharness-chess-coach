@@ -1,6 +1,7 @@
 /** The "Chess" view: import chess.com and Lichess games, analyse them, see recurring weaknesses, turn them into lessons. */
 import type { PluginFrontendContext, PluginNotification } from "learnharness-plugin-api";
 import { numberLine } from "../shared/chess-core.ts";
+import { importSinceProblem, monthsAgoKey, previewSpan } from "../shared/contract.ts";
 import type {
   AnalysisProgress, ChessSettings, EngineStatus, GameSummary, ImportPreview, ImportProgress, ReviewPly, StoredGame, WeaknessCategory, WeaknessExample, WeaknessReport,
 } from "../shared/contract.ts";
@@ -315,7 +316,7 @@ export function mountGamesView(ctx: PluginFrontendContext, container: HTMLElemen
   const gamesTable = () => {
     const node = el(document, "div", { className: "lhcc-games" });
     const list = filtered();
-    if (list.length === 0) { node.append(el(document, "p", { className: "lhcc-muted", text: "No games yet. Press “Refresh games”." })); return node; }
+    if (list.length === 0) { node.append(el(document, "p", { className: "lhcc-muted", text: "No games yet. Press “Import games”." })); return node; }
     const bothSites = Boolean(status?.settings.chesscomUsername && status.settings.lichessUsername);
     const table = el(document, "table", { className: "lhcc-table lhcc-table--games" });
     table.append(el(document, "thead", {}, el(document, "tr", {}, ...["Date", "", "Opponent", "Result", "Opening", "Type", "Accuracy", ""].map(text => el(document, "th", { text })))));
@@ -359,11 +360,12 @@ export function mountGamesView(ctx: PluginFrontendContext, container: HTMLElemen
     box.append(el(document, "p", { className: "lhcc-muted", text: "Already-imported months are never downloaded again, and you can change the start month any time in Settings." }));
     const actions = el(document, "div", { className: "lhcc-actions" });
     box.append(actions);
-    const dialog = ctx.ui.openDialog({ title: "Import games", content: box }, { signal });
-    disposer.add(dialog);
     const finish = (value: string | null) => { dialog.dispose(); resolve(value); };
-    disposer.add(ctx.ui.mountButton(actions, { label: "Last 3 months (recommended)", variant: "default", size: "sm", onClick: () => finish(monthKeyMonthsAgo(3)) }, { signal }));
-    disposer.add(ctx.ui.mountButton(actions, { label: "Last 12 months", variant: "outline", size: "sm", onClick: () => finish(monthKeyMonthsAgo(12)) }, { signal }));
+    // Closing the dialog (X or Escape) counts as Cancel, so the caller is never left waiting.
+    const dialog = ctx.ui.openDialog({ title: "Import games", content: box, onClose: () => finish(null) }, { signal });
+    disposer.add(dialog);
+    disposer.add(ctx.ui.mountButton(actions, { label: "Last 3 months (recommended)", variant: "default", size: "sm", onClick: () => finish(monthsAgoKey(3)) }, { signal }));
+    disposer.add(ctx.ui.mountButton(actions, { label: "Last 12 months", variant: "outline", size: "sm", onClick: () => finish(monthsAgoKey(12)) }, { signal }));
     disposer.add(ctx.ui.mountButton(actions, { label: "Full history", variant: "outline", size: "sm", onClick: () => finish("") }, { signal }));
     const row = el(document, "div", { className: "lhcc-row" });
     const custom = el(document, "input", { className: "lhcc-input", attrs: { type: "text", placeholder: "YYYY-MM, e.g. 2023-01", "aria-label": "Import since month", autocomplete: "off", spellcheck: "false" } });
@@ -373,8 +375,9 @@ export function mountGamesView(ctx: PluginFrontendContext, container: HTMLElemen
       label: "From this month", variant: "outline", size: "sm",
       onClick: () => {
         const value = custom.value.trim();
-        if (/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) finish(value);
-        else hint.textContent = "Use YYYY-MM, e.g. 2023-01.";
+        const problem = value === "" ? "Enter a month as YYYY-MM, e.g. 2023-01." : importSinceProblem(value);
+        if (problem) hint.textContent = problem;
+        else finish(value);
       },
     }, { signal }));
     box.append(row, hint);
@@ -392,17 +395,14 @@ export function mountGamesView(ctx: PluginFrontendContext, container: HTMLElemen
       return;
     }
     if (disposer.disposed) return;
-    if (preview.fetch.length === 0) {
+    const span = previewSpan(preview);
+    if (!span) {
       notice = "Library is up to date — every month in range is already downloaded.";
       render();
       return;
     }
-    const months = preview.fetch.length;
-    const first = preview.fetch[months - 1]!.month;
-    const last = preview.fetch[0]!.month;
-    const span = months > 1 ? ` (${first} – ${last})` : ` (${last})`;
     const box = el(document, "div", { className: "lhcc-root lhcc-confirm" });
-    box.append(el(document, "h3", { className: "lhcc-title", text: `Download ${months} month${months === 1 ? "" : "s"}${span}?` }));
+    box.append(el(document, "h3", { className: "lhcc-title", text: `Download ${span.months} month${span.months === 1 ? "" : "s"} (${span.months > 1 ? `${span.from} – ` : ""}${span.to})?` }));
     box.append(el(document, "p", { text: `Months are downloaded newest first${preview.cachedMonths ? `, and the ${preview.cachedMonths} month${preview.cachedMonths === 1 ? "" : "s"} already in your library are skipped` : ""}. You can cancel any time; months that finished downloading are kept, so a retry continues where this one stopped.` }));
     const actions = el(document, "div", { className: "lhcc-actions" });
     box.append(actions);
@@ -531,12 +531,6 @@ function importText(progress: ImportProgress | null): string {
     return `Importing ${progress.month ?? ""} (${progress.done + 1}/${progress.total})${counts}…`;
   }
   return "Importing…";
-}
-
-/** Month key `count` months before the current month, e.g. 3 → the "last 3 months" start. */
-function monthKeyMonthsAgo(count: number): string {
-  const now = new Date();
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - count, 1)).toISOString().slice(0, 7);
 }
 
 /** "2024-03" → "Mar 2024" for the coverage line. */

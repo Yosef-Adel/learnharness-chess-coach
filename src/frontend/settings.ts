@@ -1,6 +1,6 @@
 /** The plugin's dedicated Settings page: engine status + controlled rows persisted through the backend. */
 import type { PluginFrontendContext, PluginSettingsRow } from "learnharness-plugin-api";
-import { SETTING_LIMITS, type AnalysisProgress, type ChessSettings, type EngineStatus, type GameSummary, type ImportPreview } from "../shared/contract.ts";
+import { SETTING_LIMITS, importSinceProblem, previewSpan, type AnalysisProgress, type ChessSettings, type EngineStatus, type GameSummary, type ImportPreview } from "../shared/contract.ts";
 import { Disposer, el } from "./dom.ts";
 
 export function mountSettings(ctx: PluginFrontendContext, container: HTMLElement, signal: AbortSignal): () => void {
@@ -20,6 +20,8 @@ export function mountSettings(ctx: PluginFrontendContext, container: HTMLElement
   let analysis: AnalysisProgress | null = null;
   let games: GameSummary[] = [];
   let libraryNote = "";
+  let importPrompt: { dispose(): void } | null = null;
+  let importPromptTicket = 0;
   let testing = "";
   let rows: ReturnType<PluginFrontendContext["ui"]["mountSettingsRows"]> | null = null;
 
@@ -53,10 +55,12 @@ export function mountSettings(ctx: PluginFrontendContext, container: HTMLElement
     {
       type: "text", key: "importSince", label: "Import games since", description: "First month to download games from, as YYYY-MM. Leave empty for full history. Changing this immediately checks what the new range means and offers to download the missing months — already-downloaded months are never fetched again.",
       value: settings!.importSince,
-      validate: value => (value.trim() === "" || /^\d{4}-(0[1-9]|1[0-2])$/.test(value.trim()) ? undefined : "Leave empty or use YYYY-MM, e.g. 2025-01."),
-      onChange: value => {
+      validate: value => importSinceProblem(value),
+      // Returning the promise lets the host show a rejected save on the row; the prompt follows only an accepted change.
+      onChange: async value => {
         const before = settings!.importSince;
-        void save({ importSince: value }).then(() => { if (value !== before) void importSinceChanged(value); });
+        await save({ importSince: value });
+        if (settings!.importSince !== before) void importSinceChanged(settings!.importSince).catch(showLibraryError);
       },
     },
     {
@@ -73,26 +77,33 @@ export function mountSettings(ctx: PluginFrontendContext, container: HTMLElement
     numberRow("blunder", "Blunder threshold (win % lost)", "Must be above the mistake threshold."),
   ];
 
+  const showLibraryError = (error: unknown) => {
+    libraryNote = error instanceof Error ? error.message : "Could not check what to import.";
+    if (!disposer.disposed) renderLibrary();
+  };
+
   /** The start month changed: check what the new range means and offer to download the missing months right away. */
   const importSinceChanged = async (since: string) => {
-    let preview: ImportPreview;
-    try { preview = await ctx.call<ImportPreview>("games.preview"); }
-    catch (error) { libraryNote = error instanceof Error ? error.message : "Could not check what to import."; renderLibrary(); return; }
-    if (disposer.disposed) return;
-    if (preview.fetch.length === 0) {
+    const ticket = ++importPromptTicket;
+    importPrompt?.dispose();
+    importPrompt = null;
+    const preview = await ctx.call<ImportPreview>("games.preview");
+    // A newer change owns the prompt now.
+    if (disposer.disposed || ticket !== importPromptTicket) return;
+    const span = previewSpan(preview);
+    if (!span) {
       libraryNote = since ? `No new months to download since ${since}.` : "No new months to download — the library already covers the full history.";
       renderLibrary();
       return;
     }
-    const months = preview.fetch.length;
-    const first = preview.fetch[months - 1]!.month;
-    const last = preview.fetch[0]!.month;
+    const months = span.months;
     const box = el(document, "div", { className: "lhcc-root lhcc-confirm" });
-    box.append(el(document, "h3", { className: "lhcc-title", text: `Download ${months} month${months === 1 ? "" : "s"} (${months > 1 ? `${first} – ` : ""}${last})?` }));
+    box.append(el(document, "h3", { className: "lhcc-title", text: `Download ${months} month${months === 1 ? "" : "s"} (${months > 1 ? `${span.from} – ` : ""}${span.to})?` }));
     box.append(el(document, "p", { text: `The start month is now ${since === "" ? "the beginning (full history)" : since}. Months are downloaded newest first${preview.cachedMonths ? `, and the ${preview.cachedMonths} already in your library are skipped` : ""}. You can cancel any time; months that finished downloading are kept.` }));
     const actions = el(document, "div", { className: "lhcc-actions" });
     box.append(actions);
     const dialog = ctx.ui.openDialog({ title: "Import games", content: box }, { signal });
+    importPrompt = dialog;
     disposer.add(dialog);
     disposer.add(ctx.ui.mountButton(actions, {
       label: "Download", variant: "default", size: "sm",

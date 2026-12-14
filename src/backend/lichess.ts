@@ -8,6 +8,7 @@ import { userAgent } from "../shared/about.ts";
 import type { Fetcher } from "./chesscom.ts";
 
 const API = "https://lichess.org/api/games/user";
+const USER_API = "https://lichess.org/api/user";
 const MAX_BYTES = 50 * 1024 * 1024;
 const RETRY_AFTER_MS = 60_000;
 
@@ -21,7 +22,7 @@ export class LichessClient {
   async month(username: string, monthKey: string, signal?: AbortSignal): Promise<StoredGame[]> {
     const { since, until } = monthRange(monthKey);
     const query = new URLSearchParams({ since: String(since), until: String(until), pgnInJson: "true", opening: "true", moves: "true", clocks: "false", evals: "false", tags: "true" });
-    const text = await this.getText(`${API}/${encodeURIComponent(username)}?${query}`, signal);
+    const text = await this.getText(`${API}/${encodeURIComponent(username)}?${query}`, "application/x-ndjson", signal);
     const games: StoredGame[] = [];
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
@@ -33,11 +34,20 @@ export class LichessClient {
     return games;
   }
 
-  private async getText(url: string, signal?: AbortSignal, attempt = 0): Promise<string> {
-    const response = await this.fetcher(url, { headers: { "User-Agent": userAgent(), Accept: "application/x-ndjson" }, signal });
+  /** The month ("YYYY-MM", UTC) the account was created, or null when Lichess does not say (closed accounts). */
+  async createdMonth(username: string, signal?: AbortSignal): Promise<string | null> {
+    const text = await this.getText(`${USER_API}/${encodeURIComponent(username)}`, "application/json", signal);
+    try {
+      const createdAt = (JSON.parse(text) as { createdAt?: unknown }).createdAt;
+      return typeof createdAt === "number" && createdAt > 0 ? new Date(createdAt).toISOString().slice(0, 7) : null;
+    } catch { return null; }
+  }
+
+  private async getText(url: string, accept: string, signal?: AbortSignal, attempt = 0): Promise<string> {
+    const response = await this.fetcher(url, { headers: { "User-Agent": userAgent(), Accept: accept }, signal });
     if (response.status === 429 && attempt < 1) {
       await delay(RETRY_AFTER_MS, signal);
-      return this.getText(url, signal, attempt + 1);
+      return this.getText(url, accept, signal, attempt + 1);
     }
     if (response.status === 404) throw new Error("Lichess user not found. Check the username in Chess Coach settings.");
     if (response.status === 429) throw new Error("Lichess is rate-limiting downloads. Wait a minute and try again.");
@@ -57,12 +67,12 @@ export function monthRange(monthKey: string): { since: number; until: number } {
   return { since: Date.UTC(year, month, 1), until: Date.UTC(year, month + 1, 1) };
 }
 
-/** Lichess went public in June 2010; without a start date, full history is walked from there. */
+/** Lichess went public in 2010; a walk with no start month and no known account age begins there. */
 export const LICHESS_EARLIEST = "2010-01";
 
 /**
  * Month keys from `since` ("" = LICHESS_EARLIEST) up to and including the current month, oldest first.
- * `since` beyond the current month yields just the current month.
+ * A `since` after the current month yields no months.
  */
 export function monthsSince(since: string, now = new Date()): string[] {
   const start = /^\d{4}-\d{2}$/.test(since) && since < LICHESS_EARLIEST ? LICHESS_EARLIEST : since || LICHESS_EARLIEST;

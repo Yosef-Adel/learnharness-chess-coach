@@ -9,7 +9,7 @@ import { detectEngine, EngineUnavailableError, isExecutableFile, StockfishEngine
 import { JsonStore } from "./store.ts";
 import { countPlies, gameAccuracy, type Thresholds } from "../shared/chess-core.ts";
 import {
-  DEFAULT_SETTINGS, mergeSettings, type AnalysisProgress, type ChessSettings, type EngineStatus, type GameSummary,
+  DEFAULT_SETTINGS, mergeSettings, monthsAgoKey, type AnalysisProgress, type ChessSettings, type EngineStatus, type GameSummary,
   type ImportPreview, type ImportProgress, type StoredGame, type WeaknessCategory, type WeaknessExample, type WeaknessReport,
 } from "../shared/contract.ts";
 
@@ -29,6 +29,8 @@ export class ChessService {
   private analysisController: AbortController | null = null;
   private progress: AnalysisProgress = { running: false, gameIndex: 0, gameTotal: 0, positionDone: 0, positionTotal: 0, queued: 0 };
   private importProgress: ImportProgress | null = null;
+  /** Lichess account creation months by username; asked once per session. */
+  private readonly lichessCreated = new Map<string, string | null>();
 
   constructor(
     private readonly store: JsonStore,
@@ -37,10 +39,16 @@ export class ChessService {
     private readonly client = new ChessComClient(),
     private readonly lichess = new LichessClient(),
   ) {
-    const saved = store.read<ChessSettings>("settings.json");
-    if (saved) {
-      const merged = mergeSettings(DEFAULT_SETTINGS, { ...saved, format: undefined });
-      if (merged.ok) this.settings = merged.value;
+    const saved = store.read<Partial<ChessSettings>>("settings.json");
+    const merged = saved ? mergeSettings(DEFAULT_SETTINGS, { ...saved, format: undefined }) : null;
+    if (merged?.ok) this.settings = merged.value;
+    // Full history is only ever an explicit choice: new installs, and settings saved before the start month existed, begin with the last 3 months.
+    if (typeof saved?.importSince !== "string") {
+      this.settings.importSince = monthsAgoKey(3);
+      // Written back for existing installs so their start month does not slide forward every month.
+      if (merged?.ok) {
+        try { store.write(this.settings, "settings.json"); } catch { /* still applies for this session */ }
+      }
     }
   }
 
@@ -183,46 +191,47 @@ export class ChessService {
     return this.importProgress;
   }
 
-  /** Oldest → newest months with games already on disk, or null when the library is empty. */
+  /** Oldest → newest months that have games on disk, or null when the library is empty. */
   libraryRange(): { from: string; to: string } | null {
-    const keys: string[] = [];
+    const months: { key: string; dir: string[] }[] = [];
     for (const dir of this.libraryDirs()) {
       for (const file of this.store.list(...dir)) {
         const match = /^(\d{4}-\d{2})\.json$/.exec(file);
-        if (match) keys.push(match[1]!);
+        if (match) months.push({ key: match[1]!, dir });
       }
     }
-    if (keys.length === 0) return null;
-    keys.sort();
-    return { from: keys[0]!, to: keys[keys.length - 1]! };
+    months.sort((left, right) => left.key.localeCompare(right.key));
+    // Lichess months without games are cached as empty files; only the two ends are read to step over them.
+    const hasGames = (month: { key: string; dir: string[] }) => (this.store.read<MonthFile>(...month.dir, `${month.key}.json`)?.games?.length ?? 0) > 0;
+    const from = months.find(hasGames);
+    return from ? { from: from.key, to: months.findLast(hasGames)!.key } : null;
   }
 
   /**
-   * Every month the `importSince` setting covers, newest first, for both sites.
+   * Every month the `importSince` setting covers, newest first across both sites.
    * Chess.com months come from its archive list; Lichess months are walked from the start date.
    */
   private async importJobs(signal: AbortSignal): Promise<{ site: string; dir: string[]; username: string; month: string; fetch: () => Promise<StoredGame[]> }[]> {
-    const currentMonth = new Date().toISOString().slice(0, 7);
     const since = this.settings.importSince;
     const jobs: { site: string; dir: string[]; username: string; month: string; fetch: () => Promise<StoredGame[]> }[] = [];
     const chesscom = this.settings.chesscomUsername.toLowerCase();
     const lichess = this.settings.lichessUsername.toLowerCase();
     if (chesscom) {
-      const archives = (await this.client.archives(chesscom, signal))
-        .map(monthKeyFromArchive)
-        .filter(month => !since || month >= since)
-        .reverse(); // newest → oldest: recent games land first, a cancel keeps everything up to it
+      const archives = (await this.client.archives(chesscom, signal)).map(monthKeyFromArchive).filter(month => !since || month >= since);
       for (const month of archives) {
         jobs.push({ site: "chess.com", dir: ["games", chesscom], username: chesscom, month, fetch: () => this.client.month(chesscom, month, signal) });
       }
     }
     if (lichess) {
-      for (const month of monthsSince(since).reverse()) {
-        if (month > currentMonth) continue;
+      // Lichess has no archive list, so the walk starts at the account's creation month rather than the site's launch.
+      if (!this.lichessCreated.has(lichess)) this.lichessCreated.set(lichess, await this.lichess.createdMonth(lichess, signal));
+      const created = this.lichessCreated.get(lichess) ?? "";
+      for (const month of monthsSince(created > since ? created : since)) {
         jobs.push({ site: "Lichess", dir: ["lichess", lichess], username: lichess, month, fetch: () => this.lichess.month(lichess, month, signal) });
       }
     }
-    return jobs;
+    // Newest → oldest: recent games land first, and a cancel keeps everything downloaded up to it.
+    return jobs.sort((left, right) => right.month.localeCompare(left.month));
   }
 
   /** Which months a fetch job still needs: complete past months are skipped; the current month is always refreshed. */
@@ -230,18 +239,6 @@ export class ChessService {
     if (job.month === currentMonth) return true;
     const cached = this.store.read<MonthFile>(...job.dir, `${job.month}.json`);
     return !(cached?.complete);
-  }
-
-  /** Months already stored complete on disk, across all configured sites. */
-  private cachedMonthCount(): number {
-    let count = 0;
-    for (const dir of this.libraryDirs()) {
-      for (const file of this.store.list(...dir)) {
-        const match = /^(\d{4}-\d{2})\.json$/.exec(file);
-        if (match && this.store.read<MonthFile>(...dir, file)?.complete) count++;
-      }
-    }
-    return count;
   }
 
   /**
@@ -253,9 +250,10 @@ export class ChessService {
     this.username();
     const currentMonth = new Date().toISOString().slice(0, 7);
     const jobs = await this.importJobs(this.lifetime);
+    const fetch = jobs.filter(job => this.monthNeedsFetching(job, currentMonth));
     return {
-      fetch: jobs.filter(job => this.monthNeedsFetching(job, currentMonth)).map(job => ({ site: job.site, month: job.month })),
-      cachedMonths: this.cachedMonthCount(),
+      fetch: fetch.map(job => ({ site: job.site, month: job.month })),
+      cachedMonths: jobs.length - fetch.length,
       range: this.libraryRange(),
     };
   }
